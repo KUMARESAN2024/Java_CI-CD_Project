@@ -2,10 +2,10 @@
 pipeline {
     agent any
 
-tools {
-    jdk 'Java21'
-    maven 'Maven'
-}
+    tools {
+        jdk 'Java21'
+        maven 'Maven'
+    }
 
     options {
         timestamps()
@@ -61,15 +61,49 @@ tools {
                                  fingerprint: true
             }
         }
+
+        // STEP 3: SONARQUBE CODE ANALYSIS
+
+        stage('SonarQube Analysis') {
+            steps {
+                echo 'Starting SonarQube code analysis'
+
+                withSonarQubeEnv('SonarQube') {
+                    sh '''
+                        mvn -B sonar:sonar \
+                        -Dsonar.projectKey=habitapp \
+                        -Dsonar.projectName=HabitApp
+                    '''
+                }
+            }
+        }
+
+        // STEP 3: QUALITY GATE VALIDATION
+
+        stage('Quality Gate') {
+            steps {
+                echo 'Waiting for SonarQube Quality Gate result'
+
+                timeout(time: 10, unit: 'MINUTES') {
+                    script {
+                        def qualityGate = waitForQualityGate(
+                            abortPipeline: true
+                        )
+
+                        echo "Quality Gate Status: ${qualityGate.status}"
+                    }
+                }
+            }
+        }
     }
 
     post {
         success {
-            echo 'HabitApp Maven Build and Test SUCCESS'
+            echo 'HabitApp Maven Build, Test and SonarQube Analysis SUCCESS'
         }
 
         failure {
-            echo 'HabitApp Maven Build or Test FAILED'
+            echo 'HabitApp Pipeline FAILED'
         }
 
         always {
