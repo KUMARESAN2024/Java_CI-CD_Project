@@ -1,0 +1,31 @@
+
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+
+metadata:
+  name: habitapp
+  namespace: argocd
+
+spec:
+  project: default
+
+  source:
+    repoURL: https://github.com/KUMARESAN2024/Java_CI-CD_Project.git
+    targetRevision: main
+    path: habitapp
+
+    helm:
+      releaseName: habitapp
+
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: habitapp
+
+  syncPolicy:
+    automated:
+      enabled: true
+      prune: true
+      selfHeal: true
+
+    syncOptions:
+      - CreateNamespace=true
