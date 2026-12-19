@@ -1,4 +1,3 @@
-
 pipeline {
     agent any
 
@@ -13,12 +12,15 @@ pipeline {
     }
 
     environment {
-        IMAGE_NAME = 'habitapp'
+        DOCKERHUB_USERNAME = 'kumaresansoundappan'
+        IMAGE_NAME = "${DOCKERHUB_USERNAME}/habitapp"
         IMAGE_TAG = "${BUILD_NUMBER}"
         TEST_CONTAINER = "habitapp-test-${BUILD_NUMBER}"
     }
 
     stages {
+
+        // STEP 1: CHECKOUT
 
         stage('Checkout') {
             steps {
@@ -26,6 +28,8 @@ pipeline {
                 checkout scm
             }
         }
+
+        // STEP 2: MAVEN BUILD AND TEST
 
         stage('Maven Dependency Resolution') {
             steps {
@@ -68,7 +72,7 @@ pipeline {
             }
         }
 
-        // STEP 3: SONARQUBE CODE ANALYSIS
+        // STEP 3: SONARQUBE ANALYSIS
 
         stage('SonarQube Analysis') {
             steps {
@@ -84,7 +88,7 @@ pipeline {
             }
         }
 
-        // STEP 3: QUALITY GATE VALIDATION
+        // STEP 3: QUALITY GATE
 
         stage('Quality Gate') {
             steps {
@@ -164,11 +168,52 @@ pipeline {
                 '''
             }
         }
+
+        // STEP 5: DOCKER HUB LOGIN
+
+        stage('Docker Hub Login') {
+            steps {
+                echo 'Logging into Docker Hub'
+
+                withCredentials([
+                    usernamePassword(
+                        credentialsId: 'dockerhub-credentials',
+                        usernameVariable: 'DOCKER_USER',
+                        passwordVariable: 'DOCKER_TOKEN'
+                    )
+                ]) {
+                    sh '''
+                        set +x
+
+                        echo "$DOCKER_TOKEN" | docker login \
+                            --username "$DOCKER_USER" \
+                            --password-stdin
+                    '''
+                }
+            }
+        }
+
+        // STEP 5: PUSH IMAGE TO DOCKER HUB
+
+        stage('Push Docker Image') {
+            steps {
+                echo 'Pushing HabitApp image to Docker Hub'
+
+                sh '''
+                    docker push ${IMAGE_NAME}:${IMAGE_TAG}
+                    docker push ${IMAGE_NAME}:latest
+                '''
+
+                echo "Docker image pushed successfully"
+                echo "Version: ${IMAGE_NAME}:${IMAGE_TAG}"
+                echo "Latest: ${IMAGE_NAME}:latest"
+            }
+        }
     }
 
     post {
         success {
-            echo 'HabitApp Maven Build, Test, SonarQube and Docker Pipeline SUCCESS'
+            echo 'HabitApp Maven Build, Test, SonarQube, Docker and Docker Hub Pipeline SUCCESS'
         }
 
         failure {
