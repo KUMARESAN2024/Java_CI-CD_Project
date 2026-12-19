@@ -3,7 +3,7 @@ replicaCount: 2
 
 image:
   repository: kumaresansoundappan/habitapp
-  tag: "e7de56a"
+  tag: "NEW_BUILD_TAG"
   pullPolicy: IfNotPresent
 
 containerPort: 8080
