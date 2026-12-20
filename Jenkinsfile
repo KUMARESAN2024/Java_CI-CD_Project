@@ -134,7 +134,7 @@ pipeline {
                 sh '''
                     docker run -d \
                     --name ${TEST_CONTAINER} \
-                    -p 8082:8080 \
+                    -p 18080:8080 \
                     ${IMAGE_NAME}:${IMAGE_TAG}
 
                     sleep 15
