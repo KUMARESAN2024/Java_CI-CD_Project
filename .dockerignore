@@ -6,7 +6,6 @@
 .vscode
 *.iml
 
-target/
 node_modules/
 
 .env
