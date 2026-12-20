@@ -18,7 +18,8 @@ pipeline {
         IMAGE_TAG = "${BUILD_NUMBER}"
         TEST_CONTAINER = "habitapp-test-${BUILD_NUMBER}"
 
-        GITHUB_REPO = 'https://github.com/Vennilavanguvi/HabitApp.git'
+        // Same repository monitored by Argo CD
+        GITHUB_REPO = 'https://github.com/KUMARESAN2024/Java_CI-CD_Project.git'
         DEPLOY_BRANCH = 'main'
         HELM_VALUES = 'habitapp/values.yaml'
     }
@@ -29,8 +30,20 @@ pipeline {
 
         stage('Checkout') {
             steps {
-                echo 'Checking out HabitApp source code'
-                checkout scm
+                echo 'Checking out HabitApp source and Helm configuration'
+
+                git branch: "${DEPLOY_BRANCH}",
+                    credentialsId: 'github-credentials',
+                    url: "${GITHUB_REPO}"
+
+                sh '''
+                    set -eu
+                    echo "Checked-out repository:"
+                    git remote -v
+                    echo "Current branch:"
+                    git branch --show-current
+                    test -f "${HELM_VALUES}"
+                '''
             }
         }
 
@@ -95,7 +108,7 @@ pipeline {
             }
         }
 
-        // STEP 3: QUALITY GATE
+        // STEP 4: QUALITY GATE
 
         stage('Quality Gate') {
             steps {
@@ -113,7 +126,7 @@ pipeline {
             }
         }
 
-        // STEP 4: DOCKER IMAGE BUILD
+        // STEP 5: DOCKER IMAGE BUILD
 
         stage('Docker Image Build') {
             steps {
@@ -127,7 +140,7 @@ pipeline {
             }
         }
 
-        // STEP 4: DOCKER CONTAINER TEST
+        // STEP 6: DOCKER CONTAINER TEST
 
         stage('Docker Container Test') {
             steps {
@@ -141,7 +154,6 @@ pipeline {
                     ${IMAGE_NAME}:${IMAGE_TAG}
 
                     echo "Waiting for application startup..."
-
                     sleep 20
 
                     if [ "$(docker inspect -f '{{.State.Running}}' ${TEST_CONTAINER})" != "true" ]; then
@@ -164,7 +176,6 @@ pipeline {
                     exit 1'
 
                     echo "HabitApp HTTP health check successful"
-
                     docker logs ${TEST_CONTAINER}
                 '''
             }
@@ -178,7 +189,7 @@ pipeline {
             }
         }
 
-        // STEP 4: DOCKER IMAGE VERIFICATION
+        // STEP 7: DOCKER IMAGE VERIFICATION
 
         stage('Docker Image Verification') {
             steps {
@@ -193,7 +204,7 @@ pipeline {
             }
         }
 
-        // STEP 5: DOCKER HUB LOGIN
+        // STEP 8: DOCKER HUB LOGIN
 
         stage('Docker Hub Login') {
             steps {
@@ -217,7 +228,7 @@ pipeline {
             }
         }
 
-        // STEP 5: PUSH IMAGE TO DOCKER HUB
+        // STEP 9: PUSH IMAGE TO DOCKER HUB
 
         stage('Push Docker Image') {
             steps {
@@ -233,17 +244,17 @@ pipeline {
             }
         }
 
-        // STEP 6: UPDATE HELM CONFIGURATION
+        // STEP 10: UPDATE HELM CONFIGURATION
 
         stage('Update Helm Configuration') {
             steps {
                 echo 'Updating Helm values.yaml with new Docker image'
 
                 sh '''
-                    set -e
+                    set -eu
 
                     if [ ! -f "${HELM_VALUES}" ]; then
-                        echo "ERROR: Helm values.yaml not found"
+                        echo "ERROR: Helm values.yaml not found: ${HELM_VALUES}"
                         exit 1
                     fi
 
@@ -252,7 +263,6 @@ pipeline {
                     "${HELM_VALUES}"
 
                     echo "Updated Helm image configuration:"
-
                     grep -A 3 '^image:' "${HELM_VALUES}"
 
                     grep -q "tag: \\"${IMAGE_TAG}\\"" "${HELM_VALUES}"
@@ -262,7 +272,7 @@ pipeline {
             }
         }
 
-        // STEP 7: COMMIT AND PUSH DEPLOYMENT CHANGE
+        // STEP 11: COMMIT AND PUSH DEPLOYMENT CHANGE
 
         stage('Commit Deployment Change') {
             steps {
@@ -279,44 +289,52 @@ pipeline {
                         set -eu
                         set +x
 
+                        test -f "${HELM_VALUES}"
+
                         git config user.name "Jenkins CI"
-                        git config user.email "jenkins@example.com"
+                        git config user.email "jenkins@users.noreply.github.com"
 
                         git add "${HELM_VALUES}"
 
                         if git diff --cached --quiet; then
-                            echo "No Helm configuration changes to commit"
-                            exit 1
+                            echo "No Helm configuration changes to commit."
+                            exit 0
                         fi
 
                         git commit -m "Update HabitApp image to ${IMAGE_TAG} [skip ci]"
 
                         ASKPASS="$WORKSPACE/.git-askpass"
-
                         trap 'rm -f "$ASKPASS"' EXIT
 
                         cat > "$ASKPASS" <<'EOF'
 #!/bin/sh
 case "$1" in
-    *Username*) printf '%s\\n' "$GIT_USERNAME" ;;
-    *Password*) printf '%s\\n' "$GIT_TOKEN" ;;
+    *Username*) printf '%s\n' "$GIT_USERNAME" ;;
+    *Password*) printf '%s\n' "$GIT_TOKEN" ;;
     *) exit 1 ;;
 esac
 EOF
 
                         chmod 700 "$ASKPASS"
 
-                        git fetch "$GITHUB_REPO" \
-                            "refs/heads/${DEPLOY_BRANCH}"
+                        export GIT_ASKPASS="$ASKPASS"
+                        export GIT_TERMINAL_PROMPT=0
 
-                        git rebase "FETCH_HEAD"
+                        // Fetch latest main branch
+                        git fetch origin \
+                            "+refs/heads/${DEPLOY_BRANCH}:refs/remotes/origin/${DEPLOY_BRANCH}"
 
-                        GIT_ASKPASS="$ASKPASS" \
-                        GIT_TERMINAL_PROMPT=0 \
-                        git push "$GITHUB_REPO" \
-                        HEAD:refs/heads/${DEPLOY_BRANCH}
+                        // Rebase Jenkins commit on latest remote main
+                        git rebase "origin/${DEPLOY_BRANCH}"
 
-                        echo "Deployment configuration pushed successfully"
+                        // Push to the same branch monitored by Argo CD
+                        git push origin \
+                            "HEAD:refs/heads/${DEPLOY_BRANCH}"
+
+                        echo "Deployment configuration pushed successfully."
+                        echo "Repository: ${GITHUB_REPO}"
+                        echo "Branch: ${DEPLOY_BRANCH}"
+                        echo "Helm values: ${HELM_VALUES}"
                         echo "Docker image: ${IMAGE_NAME}:${IMAGE_TAG}"
                     '''
                 }
@@ -341,6 +359,11 @@ EOF
             Docker Hub Push: SUCCESS
             Helm Configuration Update: SUCCESS
             GitHub Deployment Commit: SUCCESS
+
+            Argo CD monitors:
+            KUMARESAN2024/Java_CI-CD_Project
+            Branch: main
+            Path: habitapp
 
             Argo CD will detect the GitHub change
             and synchronize the Kubernetes deployment.
