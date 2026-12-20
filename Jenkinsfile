@@ -274,73 +274,66 @@ pipeline {
 
         // STEP 11: COMMIT AND PUSH DEPLOYMENT CHANGE
 
-        stage('Commit Deployment Change') {
-            steps {
-                echo 'Committing updated Helm configuration to GitHub'
 
-                withCredentials([
-                    usernamePassword(
-                        credentialsId: 'github-credentials',
-                        usernameVariable: 'GIT_USERNAME',
-                        passwordVariable: 'GIT_TOKEN'
-                    )
-                ]) {
-                    sh '''
-                        set -eu
-                        set +x
+stage('Commit Deployment Change') {
+    steps {
+        echo 'Committing updated Helm configuration to GitHub'
 
-                        test -f "${HELM_VALUES}"
+        withCredentials([
+            usernamePassword(
+                credentialsId: 'github-credentials',
+                usernameVariable: 'GIT_USERNAME',
+                passwordVariable: 'GIT_TOKEN'
+            )
+        ]) {
+            sh '''
+                set -eu
 
-                        git config user.name "Jenkins CI"
-                        git config user.email "jenkins@users.noreply.github.com"
+                # Configure Git identity
+                git config user.name "Jenkins"
+                git config user.email "jenkins@example.com"
 
-                        git add "${HELM_VALUES}"
+                # Add updated Helm configuration
+                git add habitapp/values.yaml
 
-                        if git diff --cached --quiet; then
-                            echo "No Helm configuration changes to commit."
-                            exit 0
-                        fi
+                # Commit only when changes exist
+                if git diff --cached --quiet; then
+                    echo "No deployment changes to commit"
+                    exit 0
+                fi
 
-                        git commit -m "Update HabitApp image to ${IMAGE_TAG} [skip ci]"
+                git commit -m "Update HabitApp image to ${IMAGE_TAG} [skip ci]"
 
-                        ASKPASS="$WORKSPACE/.git-askpass"
-                        trap 'rm -f "$ASKPASS"' EXIT
+                # Configure temporary Git authentication
+                export GIT_ASKPASS="$(mktemp)"
+                chmod 700 "$GIT_ASKPASS"
 
-                        cat > "$ASKPASS" <<'EOF'
+                cat > "$GIT_ASKPASS" <<'EOF'
 #!/bin/sh
 case "$1" in
-    *Username*) printf '%s\n' "$GIT_USERNAME" ;;
-    *Password*) printf '%s\n' "$GIT_TOKEN" ;;
-    *) exit 1 ;;
+    *Username*) echo "$GIT_USERNAME" ;;
+    *Password*) echo "$GIT_TOKEN" ;;
+    *) echo "" ;;
 esac
 EOF
 
-                        chmod 700 "$ASKPASS"
+                # Fetch latest main branch
+                git fetch origin main
 
-                        export GIT_ASKPASS="$ASKPASS"
-                        export GIT_TERMINAL_PROMPT=0
+                # Rebase current commit on latest main
+                git rebase origin/main
 
-                        // Fetch latest main branch
-                        git fetch origin \
-                            "+refs/heads/${DEPLOY_BRANCH}:refs/remotes/origin/${DEPLOY_BRANCH}"
+                # Push updated Helm configuration
+                git push origin HEAD:refs/heads/main
 
-                        // Rebase Jenkins commit on latest remote main
-                        git rebase "origin/${DEPLOY_BRANCH}"
+                # Remove temporary authentication script
+                rm -f "$GIT_ASKPASS"
 
-                        // Push to the same branch monitored by Argo CD
-                        git push origin \
-                            "HEAD:refs/heads/${DEPLOY_BRANCH}"
-
-                        echo "Deployment configuration pushed successfully."
-                        echo "Repository: ${GITHUB_REPO}"
-                        echo "Branch: ${DEPLOY_BRANCH}"
-                        echo "Helm values: ${HELM_VALUES}"
-                        echo "Docker image: ${IMAGE_NAME}:${IMAGE_TAG}"
-                    '''
-                }
-            }
+                echo "Helm configuration successfully pushed to GitHub"
+            '''
         }
     }
+}
 
     post {
         success {
