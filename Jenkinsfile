@@ -19,7 +19,7 @@ pipeline {
         TEST_CONTAINER = "habitapp-test-${BUILD_NUMBER}"
 
         GITHUB_REPO = 'https://github.com/Vennilavanguvi/HabitApp.git'
-        GIT_BRANCH = 'main'
+        DEPLOY_BRANCH = 'main'
         HELM_VALUES = 'habitapp/values.yaml'
     }
 
@@ -55,6 +55,7 @@ pipeline {
                 echo 'Executing Java unit tests'
                 sh 'mvn -B test'
             }
+
             post {
                 always {
                     junit '**/target/surefire-reports/*.xml'
@@ -72,6 +73,7 @@ pipeline {
         stage('Archive Build Artifact') {
             steps {
                 echo 'Archiving generated JAR'
+
                 archiveArtifacts artifacts: 'target/*.jar',
                                  fingerprint: true
             }
@@ -132,12 +134,15 @@ pipeline {
                 echo 'Testing HabitApp Docker container'
 
                 sh '''
+                    set -e
+
                     docker run -d \
                     --name ${TEST_CONTAINER} \
-                    -p 18080:8080 \
                     ${IMAGE_NAME}:${IMAGE_TAG}
 
-                    sleep 15
+                    echo "Waiting for application startup..."
+
+                    sleep 20
 
                     if [ "$(docker inspect -f '{{.State.Running}}' ${TEST_CONTAINER})" != "true" ]; then
                         echo "Docker container failed to start"
@@ -145,7 +150,21 @@ pipeline {
                         exit 1
                     fi
 
-                    echo "Docker container started successfully"
+                    echo "Checking application HTTP response..."
+
+                    docker exec ${TEST_CONTAINER} \
+                    bash -c 'for i in {1..10}; do
+                        if command -v curl >/dev/null 2>&1; then
+                            curl -fsS http://localhost:8080/ && exit 0
+                        elif command -v wget >/dev/null 2>&1; then
+                            wget -qO- http://localhost:8080/ && exit 0
+                        fi
+                        sleep 3
+                    done
+                    exit 1'
+
+                    echo "HabitApp HTTP health check successful"
+
                     docker logs ${TEST_CONTAINER}
                 '''
             }
@@ -229,7 +248,7 @@ pipeline {
                     fi
 
                     sed -i -E \
-                    "s|^([[:space:]]*tag:[[:space:]]*).*|\\1\\"${IMAGE_TAG}\\"|" \
+                    '/^image:/,/^[^[:space:]#]/ s|^([[:space:]]*tag:[[:space:]]*).*|\\1"'"${IMAGE_TAG}"'"|' \
                     "${HELM_VALUES}"
 
                     echo "Updated Helm image configuration:"
@@ -237,6 +256,8 @@ pipeline {
                     grep -A 3 '^image:' "${HELM_VALUES}"
 
                     grep -q "tag: \\"${IMAGE_TAG}\\"" "${HELM_VALUES}"
+
+                    echo "Helm image tag updated successfully"
                 '''
             }
         }
@@ -285,9 +306,15 @@ EOF
 
                         chmod 700 "$ASKPASS"
 
+                        git fetch "$GITHUB_REPO" \
+                            "refs/heads/${DEPLOY_BRANCH}"
+
+                        git rebase "FETCH_HEAD"
+
                         GIT_ASKPASS="$ASKPASS" \
                         GIT_TERMINAL_PROMPT=0 \
-                        git push "$GITHUB_REPO" HEAD:${GIT_BRANCH}
+                        git push "$GITHUB_REPO" \
+                        HEAD:refs/heads/${DEPLOY_BRANCH}
 
                         echo "Deployment configuration pushed successfully"
                         echo "Docker image: ${IMAGE_NAME}:${IMAGE_TAG}"
@@ -300,18 +327,25 @@ EOF
     post {
         success {
             echo '''
-            HabitApp CI Pipeline SUCCESS!
+            ==========================================
+            HABITAPP CI PIPELINE SUCCESS!
+            ==========================================
 
             Maven Build: SUCCESS
             Unit Tests: SUCCESS
-            SonarQube: SUCCESS
+            SonarQube Analysis: SUCCESS
+            Quality Gate: SUCCESS
             Docker Build: SUCCESS
+            Docker Container Test: SUCCESS
+            Docker Image Verification: SUCCESS
             Docker Hub Push: SUCCESS
             Helm Configuration Update: SUCCESS
             GitHub Deployment Commit: SUCCESS
 
             Argo CD will detect the GitHub change
             and synchronize the Kubernetes deployment.
+
+            ==========================================
             '''
         }
 
