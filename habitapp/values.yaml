@@ -2,7 +2,7 @@ replicaCount: 2
 
 image:
   repository: kumaresansoundappan/habitapp
-  tag: "15"
+  tag: "18"
   pullPolicy: IfNotPresent
 
 containerPort: 8080
