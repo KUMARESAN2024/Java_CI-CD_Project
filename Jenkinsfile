@@ -1,3 +1,4 @@
+
 pipeline {
     agent any
 
@@ -16,6 +17,10 @@ pipeline {
         IMAGE_NAME = "${DOCKERHUB_USERNAME}/habitapp"
         IMAGE_TAG = "${BUILD_NUMBER}"
         TEST_CONTAINER = "habitapp-test-${BUILD_NUMBER}"
+
+        GITHUB_REPO = 'https://github.com/Vennilavanguvi/HabitApp.git'
+        GIT_BRANCH = 'main'
+        HELM_VALUES = 'habitapp/values.yaml'
     }
 
     stages {
@@ -129,7 +134,7 @@ pipeline {
                 sh '''
                     docker run -d \
                     --name ${TEST_CONTAINER} \
-                    -p 18080:8080 \
+                    -p 8082:8080 \
                     ${IMAGE_NAME}:${IMAGE_TAG}
 
                     sleep 15
@@ -206,18 +211,113 @@ pipeline {
 
                 echo "Docker image pushed successfully"
                 echo "Version: ${IMAGE_NAME}:${IMAGE_TAG}"
-                echo "Latest: ${IMAGE_NAME}:latest"
+            }
+        }
+
+        // STEP 6: UPDATE HELM CONFIGURATION
+
+        stage('Update Helm Configuration') {
+            steps {
+                echo 'Updating Helm values.yaml with new Docker image'
+
+                sh '''
+                    set -e
+
+                    if [ ! -f "${HELM_VALUES}" ]; then
+                        echo "ERROR: Helm values.yaml not found"
+                        exit 1
+                    fi
+
+                    sed -i -E \
+                    "s|^([[:space:]]*tag:[[:space:]]*).*|\\1\\"${IMAGE_TAG}\\"|" \
+                    "${HELM_VALUES}"
+
+                    echo "Updated Helm image configuration:"
+
+                    grep -A 3 '^image:' "${HELM_VALUES}"
+
+                    grep -q "tag: \\"${IMAGE_TAG}\\"" "${HELM_VALUES}"
+                '''
+            }
+        }
+
+        // STEP 7: COMMIT AND PUSH DEPLOYMENT CHANGE
+
+        stage('Commit Deployment Change') {
+            steps {
+                echo 'Committing updated Helm configuration to GitHub'
+
+                withCredentials([
+                    usernamePassword(
+                        credentialsId: 'github-credentials',
+                        usernameVariable: 'GIT_USERNAME',
+                        passwordVariable: 'GIT_TOKEN'
+                    )
+                ]) {
+                    sh '''
+                        set -eu
+                        set +x
+
+                        git config user.name "Jenkins CI"
+                        git config user.email "jenkins@example.com"
+
+                        git add "${HELM_VALUES}"
+
+                        if git diff --cached --quiet; then
+                            echo "No Helm configuration changes to commit"
+                            exit 1
+                        fi
+
+                        git commit -m "Update HabitApp image to ${IMAGE_TAG} [skip ci]"
+
+                        ASKPASS="$WORKSPACE/.git-askpass"
+
+                        trap 'rm -f "$ASKPASS"' EXIT
+
+                        cat > "$ASKPASS" <<'EOF'
+#!/bin/sh
+case "$1" in
+    *Username*) printf '%s\\n' "$GIT_USERNAME" ;;
+    *Password*) printf '%s\\n' "$GIT_TOKEN" ;;
+    *) exit 1 ;;
+esac
+EOF
+
+                        chmod 700 "$ASKPASS"
+
+                        GIT_ASKPASS="$ASKPASS" \
+                        GIT_TERMINAL_PROMPT=0 \
+                        git push "$GITHUB_REPO" HEAD:${GIT_BRANCH}
+
+                        echo "Deployment configuration pushed successfully"
+                        echo "Docker image: ${IMAGE_NAME}:${IMAGE_TAG}"
+                    '''
+                }
             }
         }
     }
 
     post {
         success {
-            echo 'HabitApp Maven Build, Test, SonarQube, Docker and Docker Hub Pipeline SUCCESS'
+            echo '''
+            HabitApp CI Pipeline SUCCESS!
+
+            Maven Build: SUCCESS
+            Unit Tests: SUCCESS
+            SonarQube: SUCCESS
+            Docker Build: SUCCESS
+            Docker Hub Push: SUCCESS
+            Helm Configuration Update: SUCCESS
+            GitHub Deployment Commit: SUCCESS
+
+            Argo CD will detect the GitHub change
+            and synchronize the Kubernetes deployment.
+            '''
         }
 
         failure {
             echo 'HabitApp Pipeline FAILED'
+            echo 'Check Jenkins console output for details'
         }
 
         always {
